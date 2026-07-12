@@ -14,22 +14,23 @@ defaults:
     shell: bash
 
 jobs:
-  build-and-push:
-    name: Build and push web-vault
+  build:
+    name: Build web-vault
     if: ${{ github.repository == 'solidearthlabs/vaultwarden' }}
-    runs-on: ubuntu-24.04
+    # Native per-arch runners -- no QEMU. An earlier version of this workflow
+    # used a single job with `platforms: linux/amd64,linux/arm64` under QEMU
+    # emulation for the arm64 leg; that hit the 30-minute job timeout because
+    # emulated webpack/JS bundling is dramatically slower than native. This
+    # mirrors release.yml's own native-build-then-merge-manifest pattern.
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     permissions:
       packages: write # Needed to push the image
-      id-token: write # Needed to mint the OIDC token necessary to request a Sigstore signing certificate
-      attestations: write # Needed to generate an artifact attestation for a build
+    strategy:
+      matrix:
+        arch: ["amd64", "arm64"]
 
     steps:
-      - name: Initialize QEMU binfmt support
-        uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
-        with:
-          platforms: "arm64"
-
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
 
@@ -48,20 +49,70 @@ jobs:
       # (InvalidBaseImagePlatform) if this image only exists for one platform,
       # regardless of the fact that the actual content (static JS/CSS/HTML)
       # doesn't differ between architectures.
-      - name: Build and push
+      - name: Build and push by digest
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v6.18.0
         with:
           context: https://github.com/dani-garcia/bw_web_builds.git#${{ inputs.vault_version }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/solidearthlabs/web-vault:${{ inputs.vault_version }}
-            ghcr.io/solidearthlabs/web-vault:latest
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true,name=ghcr.io/solidearthlabs/web-vault
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge manifests
+    runs-on: ubuntu-24.04
+    needs: build
+    permissions:
+      packages: write # Needed to push the manifest list
+      id-token: write # Needed to mint the OIDC token necessary to request a Sigstore signing certificate
+      attestations: write # Needed to generate an artifact attestation for a build
+
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create manifest list and push
+        id: merge
+        working-directory: /tmp/digests
+        env:
+          VAULT_VERSION: ${{ inputs.vault_version }}
+        run: |
+          OUTPUT=$(docker buildx imagetools create \
+            -t "ghcr.io/solidearthlabs/web-vault:${VAULT_VERSION}" \
+            -t "ghcr.io/solidearthlabs/web-vault:latest" \
+            $(printf 'ghcr.io/solidearthlabs/web-vault@sha256:%s ' *))
+          echo "${OUTPUT}"
+          DIGEST_SHA="$(docker buildx imagetools inspect "ghcr.io/solidearthlabs/web-vault:${VAULT_VERSION}" --format '{{json .Manifest}}' | jq -r .digest)"
+          echo "DIGEST_SHA=${DIGEST_SHA}" | tee -a "${GITHUB_ENV}"
 
       - name: Attest
         uses: actions/attest@a1948c3f048ba23858d222213b7c278aabede763 # v4.1.1
         with:
           subject-name: ghcr.io/solidearthlabs/web-vault
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ env.DIGEST_SHA }}
           push-to-registry: true
