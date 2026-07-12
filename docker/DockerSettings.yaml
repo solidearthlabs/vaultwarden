@@ -1,6 +1,16 @@
 ---
-vault_version: "v2026.6.2"
-vault_image_digest: "sha256:f004f72a5d357b87483839500a517da3d1b4ea0a57b9731989d298cccea7d02a"
+# Built from source via dani-garcia/bw_web_builds + vaultwarden/vw_web_builds
+# (a patched, reviewable fork of bitwarden/clients), instead of pulling the
+# prebuilt image, to avoid trusting an unaudited binary blob for the frontend.
+# See docker/README.md for the build steps.
+# Previous upstream default (prebuilt, digest-pinned):
+#   docker.io/vaultwarden/web-vault@sha256:f004f72a5d357b87483839500a517da3d1b4ea0a57b9731989d298cccea7d02a
+#
+# Pushed to our own private ghcr.io namespace after building locally (see
+# docker/README.md) so remote deployments don't need to rebuild the frontend
+# from source every time. Requires `docker login ghcr.io` with a token that
+# has `read:packages` scope, since this package is private.
+web_vault_image: "ghcr.io/solidearthlabs/web-vault@sha256:b4496c5084d22fce5a7cdf600f5f96c4b31d93ca920c78844fad38a2539829f1"
 # Cross Compile Docker Helper Scripts v1.9.0
 # We use the linux/amd64 platform shell scripts since there is no difference between the different platform scripts
 # https://github.com/tonistiigi/xx | https://hub.docker.com/r/tonistiigi/xx/tags
