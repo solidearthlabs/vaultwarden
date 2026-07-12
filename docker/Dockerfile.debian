@@ -10,24 +10,15 @@
 # 	https://whitfin.io/speeding-up-rust-docker-builds/
 
 ####################### VAULT BUILD IMAGE #######################
-# The web-vault digest specifies a particular web-vault build on Docker Hub.
-# Using the digest instead of the tag name provides better security,
-# as the digest of an image is immutable, whereas a tag name can later
-# be changed to point to a malicious image.
+# web_vault_image is built from source rather than pulled prebuilt from
+# Docker Hub, so we don't have to trust an unaudited binary blob for the
+# frontend. It's produced via dani-garcia/bw_web_builds (which checks out
+# vaultwarden/vw_web_builds, a patched fork of bitwarden/clients with the
+# vaultwarden-specific changes applied as plain, reviewable commits) and
+# built locally with `docker build`. See docker/README.md for the exact
+# steps and docker/DockerSettings.yaml for which version is pinned.
 #
-# To verify the current digest for a given tag name:
-# - From https://hub.docker.com/r/vaultwarden/web-vault/tags,
-#   click the tag name to view the digest of the image it currently points to.
-# - From the command line:
-#     $ docker pull docker.io/vaultwarden/web-vault:v2026.6.2
-#     $ docker image inspect --format "{{.RepoDigests}}" docker.io/vaultwarden/web-vault:v2026.6.2
-#     [docker.io/vaultwarden/web-vault@sha256:f004f72a5d357b87483839500a517da3d1b4ea0a57b9731989d298cccea7d02a]
-#
-# - Conversely, to get the tag name from the digest:
-#     $ docker image inspect --format "{{.RepoTags}}" docker.io/vaultwarden/web-vault@sha256:f004f72a5d357b87483839500a517da3d1b4ea0a57b9731989d298cccea7d02a
-#     [docker.io/vaultwarden/web-vault:v2026.6.2]
-#
-FROM --platform=linux/amd64 docker.io/vaultwarden/web-vault@sha256:f004f72a5d357b87483839500a517da3d1b4ea0a57b9731989d298cccea7d02a AS vault
+FROM ghcr.io/solidearthlabs/web-vault@sha256:b4496c5084d22fce5a7cdf600f5f96c4b31d93ca920c78844fad38a2539829f1 AS vault
 
 ########################## Cross Compile Docker Helper Scripts ##########################
 ## We use the linux/amd64 no matter which Build Platform, since these are all bash scripts
