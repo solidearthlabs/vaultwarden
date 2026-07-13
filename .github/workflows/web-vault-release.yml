@@ -17,11 +17,12 @@ jobs:
   build:
     name: Build web-vault
     if: ${{ github.repository == 'solidearthlabs/vaultwarden' }}
-    # Native per-arch runners -- no QEMU. An earlier version of this workflow
-    # used a single job with `platforms: linux/amd64,linux/arm64` under QEMU
-    # emulation for the arm64 leg; that hit the 30-minute job timeout because
-    # emulated webpack/JS bundling is dramatically slower than native. This
-    # mirrors release.yml's own native-build-then-merge-manifest pattern.
+    # Native per-arch runners -- no QEMU. Content is identical between
+    # archs (static JS/CSS/HTML), but built once per platform anyway so the
+    # resulting manifest is genuinely multi-arch (see DockerSettings.yaml
+    # comment on why that matters -- BuildKit's `docker build --check`
+    # treats a platform mismatch on this image as a hard failure since
+    # docker/Dockerfile.debian builds for both linux/amd64 and linux/arm64).
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     permissions:
@@ -31,6 +32,57 @@ jobs:
         arch: ["amd64", "arm64"]
 
     steps:
+      # Checked out (not a git-context docker build) so we can patch the
+      # source between checkout and build -- see the patch step below.
+      - name: Checkout bw_web_builds
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: dani-garcia/bw_web_builds
+          ref: ${{ inputs.vault_version }}
+          persist-credentials: false
+
+      - name: Setup Node
+        # zizmor: ignore[cache-poisoning] no cache input set (npm cache not
+        # used); this workflow only runs on manual dispatch from this repo,
+        # never on untrusted/external PRs
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 22
+
+      - name: Checkout web vault source
+        env:
+          VAULT_VERSION: ${{ inputs.vault_version }}
+          VAULT_FOLDER: bw_clients
+          CHECKOUT_TAGS: "false"
+        run: ./scripts/checkout_web_vault.sh
+
+      # Unmodified upstream vw_web_builds/bitwarden-clients source, patched
+      # here rather than in a fork we'd have to maintain -- see PR that
+      # introduced this step for the full investigation (init.service.ts's
+      # APP_INITIALIZER blocks the entire app on the ~7MB WASM SDK module
+      # loading, even before login-form render; the SDK-consuming code
+      # already correctly awaits SdkLoadService.Ready at point of use, so
+      # this is safe to make non-blocking).
+      - name: "Patch: don't block app bootstrap on WASM SDK load"
+        run: |
+          FILE=bw_clients/apps/web/src/app/core/init.service.ts
+          grep -q 'await this.sdkLoadService.loadAndInit();' "$FILE"
+          sed -i 's/await this.sdkLoadService.loadAndInit();/void this.sdkLoadService.loadAndInit();/' "$FILE"
+          grep -q 'void this.sdkLoadService.loadAndInit();' "$FILE"
+
+      - name: Build web vault
+        env:
+          VAULT_FOLDER: bw_clients
+        run: ./scripts/build_web_vault.sh
+
+      - name: Write packaging Dockerfile
+        run: |
+          cat > Dockerfile.package <<'EOF'
+          FROM scratch
+          COPY bw_clients/apps/web/build /web-vault
+          CMD [""]
+          EOF
+
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
 
@@ -41,19 +93,12 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Built from source, not pulled prebuilt -- see docker/README.md for why.
-      # Genuinely multi-arch (unlike a typical static-asset image) because
-      # this is consumed as a FROM stage by docker/Dockerfile.debian, which
-      # itself builds for both linux/amd64 and linux/arm64 -- BuildKit's
-      # `docker build --check` flags a platform mismatch as a hard failure
-      # (InvalidBaseImagePlatform) if this image only exists for one platform,
-      # regardless of the fact that the actual content (static JS/CSS/HTML)
-      # doesn't differ between architectures.
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v6.18.0
         with:
-          context: https://github.com/dani-garcia/bw_web_builds.git#${{ inputs.vault_version }}
+          context: .
+          file: Dockerfile.package
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,push-by-digest=true,name-canonical=true,push=true,name=ghcr.io/solidearthlabs/web-vault
 
