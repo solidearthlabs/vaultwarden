@@ -18,7 +18,7 @@
 # built locally with `docker build`. See docker/README.md for the exact
 # steps and docker/DockerSettings.yaml for which version is pinned.
 #
-FROM ghcr.io/solidearthlabs/web-vault@sha256:2404005abb7a3ebb000e183995088fabc7c072e1b5e34a83c1472120e485c46b AS vault
+FROM ghcr.io/solidearthlabs/web-vault@sha256:0ce8f828c8135f72d0d3da26c16c2126a81e2b49ee90eae1b9a6c8c439a194b3 AS vault
 
 ########################## ALPINE BUILD IMAGES ##########################
 ## NOTE: The Alpine Base Images do not support other platforms then linux/amd64 and linux/arm64
