@@ -11,7 +11,7 @@
 # mismatch (InvalidBaseImagePlatform) as a hard failure, not just a warning.
 # Previous upstream default (prebuilt, digest-pinned):
 #   docker.io/vaultwarden/web-vault@sha256:f004f72a5d357b87483839500a517da3d1b4ea0a57b9731989d298cccea7d02a
-web_vault_image: "ghcr.io/solidearthlabs/web-vault@sha256:0ce8f828c8135f72d0d3da26c16c2126a81e2b49ee90eae1b9a6c8c439a194b3"
+web_vault_image: "ghcr.io/solidearthlabs/web-vault@sha256:2404005abb7a3ebb000e183995088fabc7c072e1b5e34a83c1472120e485c46b"
 # Cross Compile Docker Helper Scripts v1.9.0
 # We use the linux/amd64 platform shell scripts since there is no difference between the different platform scripts
 # https://github.com/tonistiigi/xx | https://hub.docker.com/r/tonistiigi/xx/tags
